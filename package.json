@@ -28,7 +28,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch",
-    "check:self": "node dist/checks/cli.js"
+    "check:self": "node dist/checks/cli.js",
+    "prepare": "npm run build"
   },
   "peerDependencies": {
     "next": ">=14",
