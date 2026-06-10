@@ -1,6 +1,6 @@
 {
   "name": "@mrvl/seo-kit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared SEO + GEO primitives for every MRVL web property",
   "license": "UNLICENSED",
   "private": true,
@@ -24,7 +24,10 @@
   "bin": {
     "mrvl-seo-check": "./dist/checks/cli.js"
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "watch": "tsc -p tsconfig.json --watch",

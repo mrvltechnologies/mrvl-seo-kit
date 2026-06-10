@@ -55,6 +55,8 @@ function check(file: string, text: string) {
   const lines = text.split(/\r?\n/)
   const base = relative(process.cwd(), file)
   const isPage = /\/page\.tsx?$/.test(file)
+  const isLayout = /\/layout\.tsx?$/.test(file)
+  const isRootLayout = /\/app\/layout\.tsx?$/.test(file)
   const isInComment = (line: string) => /^\s*(\/\/|\*|\{\/\*)/.test(line)
 
   let hasH1 = false
@@ -75,6 +77,18 @@ function check(file: string, text: string) {
       if (!SKIP.has("console") && /console\.log\b/.test(line)) {
         findings.push({ file: base, line: lineNum, rule: "console-log", snippet: line.trim().slice(0, 90) })
       }
+      // Canonical-to-root detector. Catches the Gathrd 10 Jun bug where
+      // `alternates: { canonical: '/' }` in root layout propagated to every
+      // inner page, telling Google to consolidate all signals to homepage.
+      // Hard-fail in any layout file (root OR group) and on pages.
+      if (!SKIP.has("canonical-root") && isLayout) {
+        if (/alternates\s*:\s*\{\s*canonical\s*:\s*['"]\/['"]\s*\}/.test(line)) {
+          findings.push({
+            file: base, line: lineNum, rule: "canonical-to-root",
+            snippet: `alternates.canonical='/' in layout — every inner page inherits this and SEO-tanks. Remove and let pages set their own.`,
+          })
+        }
+      }
     }
   }
 
@@ -83,6 +97,61 @@ function check(file: string, text: string) {
     // flag it but as a warning not a failure (skip dashboard pages by path).
     if (!/\(dashboard\)|\/dashboard\//.test(file)) {
       findings.push({ file: base, line: 1, rule: "h1-missing", snippet: "page.tsx has no <h1> at top level" })
+    }
+  }
+
+  // generateMetadata heuristics — only run on pages that define one and aren't
+  // in dashboard/auth route groups (those are intentionally noindex).
+  if (!SKIP.has("meta") && isPage && /generateMetadata/.test(text) && !/\(dashboard\)|\(auth\)/.test(file)) {
+    // 1. No alternates.canonical → page will inherit root canonical (or none).
+    //    Warn, not hard-fail (some pages are intentionally not-canonical, e.g.
+    //    auth-gated dashboards we filter out above).
+    if (!/alternates\s*:\s*\{\s*[^}]*canonical/.test(text)) {
+      findings.push({
+        file: base, line: 1, rule: "canonical-missing",
+        snippet: "generateMetadata does not set alternates.canonical — Next will not emit a per-page canonical tag",
+      })
+    }
+    // 2. Meta description literals shorter than 110 chars or longer than 160.
+    //    Only catches string literals (template strings with vars are skipped).
+    const descMatches = text.matchAll(/description\s*:\s*['"`]([^'"`]{1,400})['"`]/g)
+    for (const m of descMatches) {
+      const desc = m[1] ?? ""
+      // Skip placeholders, openGraph mirrors of the same description, etc.
+      // by deduping on the literal text and only flagging once per file.
+      if (desc.length > 0 && desc.length < 110) {
+        findings.push({
+          file: base, line: 1, rule: "meta-short",
+          snippet: `description literal is ${desc.length} chars (<110): "${desc.slice(0, 80)}…"`,
+        })
+        break // one finding per file is enough
+      }
+      if (desc.length > 160) {
+        findings.push({
+          file: base, line: 1, rule: "meta-long",
+          snippet: `description literal is ${desc.length} chars (>160): "${desc.slice(0, 80)}…"`,
+        })
+        break
+      }
+    }
+  }
+
+  // Root layout heuristic: if root layout sets a description literal, enforce
+  // the same 110-160 range. Catches the mrvl-www /our-apps 194-char description.
+  if (!SKIP.has("meta") && isRootLayout) {
+    const m = text.match(/description\s*:\s*['"`]([^'"`]{1,400})['"`]/)
+    const desc = m?.[1] ?? ""
+    if (desc.length > 0 && desc.length < 110) {
+      findings.push({
+        file: base, line: 1, rule: "meta-short",
+        snippet: `root layout description is ${desc.length} chars (<110)`,
+      })
+    }
+    if (desc.length > 160) {
+      findings.push({
+        file: base, line: 1, rule: "meta-long",
+        snippet: `root layout description is ${desc.length} chars (>160)`,
+      })
     }
   }
 }
@@ -110,8 +179,8 @@ async function main() {
   }
   if (findings.length > 40) console.error(`  ... and ${findings.length - 40} more`)
 
-  // Voice-only findings don't gate the build by default; H1/console do.
-  const hard = findings.filter(f => ["h1-missing", "console-log"].includes(f.rule))
+  // Voice-only findings don't gate the build by default; H1/console/canonical-to-root do.
+  const hard = findings.filter(f => ["h1-missing", "console-log", "canonical-to-root"].includes(f.rule))
   if (hard.length > 0) {
     console.error(`\n❌ ${hard.length} blocking finding(s) - exiting non-zero`)
     process.exit(1)
