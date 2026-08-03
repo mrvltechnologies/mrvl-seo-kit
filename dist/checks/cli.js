@@ -64,10 +64,20 @@ function check(file, text) {
     const isRootLayout = /\/app\/layout\.tsx?$/.test(file);
     const isInComment = (line) => /^\s*(\/\/|\*|\{\/\*)/.test(line);
     let hasH1 = false;
+    // AuthShell (src/components/ui/AuthShell.tsx) unconditionally renders its
+    // required `title` prop inside a real <h1>. Pages composed through it
+    // (login, forgot-password, reset-password, etc.) render a genuine H1 in
+    // production; the per-file text scan below can't see across component
+    // boundaries, so without this, those pages were flagged as h1-missing
+    // even though the SSR'd HTML always has one. Confirmed against the
+    // component source, not inferred from the name alone.
+    const H1_PROVIDING_COMPONENTS = /<AuthShell\b/;
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i] ?? "";
         const lineNum = i + 1;
         if (line.includes("<h1") || line.match(/<h1[\s>]/))
+            hasH1 = true;
+        if (H1_PROVIDING_COMPONENTS.test(line))
             hasH1 = true;
         if (!isInComment(line)) {
             if (!SKIP.has("voice") && AI_TELLS.test(line)) {
